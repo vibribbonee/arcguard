@@ -13,14 +13,14 @@
       "manifest": {
         "id": "com.spinoff.lumahome",
         "title": "Luma Home",
-        "version": "0.7.1",
+        "version": "0.7.3",
         "type": "web",
         "iconUri": "https://raw.githubusercontent.com/vibribbonee/luma-home-webos/main/src/com.spinoff.lumahome/icon.png",
         "sourceUrl": "https://github.com/vibribbonee/luma-home-webos",
         "rootRequired": true,
-        "ipkUrl": "https://github.com/vibribbonee/luma-home-webos/releases/download/v0.7.1/com.spinoff.lumahome_0.7.1_all.ipk",
+        "ipkUrl": "https://github.com/vibribbonee/luma-home-webos/releases/download/v0.7.3/com.spinoff.lumahome_0.7.3_all.ipk",
         "ipkHash": {
-          "sha256": "a208b8fb81c28507996ef0732107ed6f4c6cfa770d6ce0b1dc75574f7b3a3476"
+          "sha256": "fa83c77536df29e7bc2647baf5a7f3dfd2c4a151255690095a4ee881a73c017c"
         },
         "appDescription": "Launcher for your apps and HDMI inputs, with room controls. Links with LumaX on a Google TV Streamer; Home Assistant optional."
       }
@@ -32,14 +32,14 @@
       "manifest": {
         "id": "com.spinoff.lumahome.overlay",
         "title": "Luma Camera Overlay",
-        "version": "0.7.1",
+        "version": "0.7.3",
         "type": "web",
         "iconUri": "https://raw.githubusercontent.com/vibribbonee/luma-home-webos/main/src/com.spinoff.lumahome.overlay/icon.png",
         "sourceUrl": "https://github.com/vibribbonee/luma-home-webos",
         "rootRequired": true,
-        "ipkUrl": "https://github.com/vibribbonee/luma-home-webos/releases/download/v0.7.1/com.spinoff.lumahome.overlay_0.7.1_all.ipk",
+        "ipkUrl": "https://github.com/vibribbonee/luma-home-webos/releases/download/v0.7.3/com.spinoff.lumahome.overlay_0.7.3_all.ipk",
         "ipkHash": {
-          "sha256": "57589bb65ec295e698fb10c61b13252dfa8f46a706e237c97cddd85cf276c6e0"
+          "sha256": "528eb5b2e706bb47033d1ce71ff192e39d4cf6167d03fd9865af04ad94b6c144"
         },
         "appDescription": "Quick panel, camera and notification overlays for Luma Home."
       }
@@ -51,14 +51,14 @@
       "manifest": {
         "id": "com.webosbrew.panelcomfort",
         "title": "PanelComfort",
-        "version": "0.3.25",
+        "version": "0.3.26",
         "type": "web",
         "iconUri": "https://raw.githubusercontent.com/vibribbonee/panelcomfort-webos/main/src/com.webosbrew.panelcomfort/icon.png",
         "sourceUrl": "https://github.com/vibribbonee/panelcomfort-webos",
         "rootRequired": true,
-        "ipkUrl": "https://github.com/vibribbonee/panelcomfort-webos/releases/download/v1.21.1/com.webosbrew.panelcomfort_0.3.25_all.ipk",
+        "ipkUrl": "https://github.com/vibribbonee/panelcomfort-webos/releases/download/v1.21.4/com.webosbrew.panelcomfort_0.3.26_all.ipk",
         "ipkHash": {
-          "sha256": "9c30a1bcc2bb370184c45c64f20b1f5b80dccbffe2652943f1130b3c0f68875b"
+          "sha256": "7ffdb2d1c6658a5dfc210390a3803b06f60a6a059bf413a3b9e2a81ea9f1fd28"
         },
         "appDescription": "Scheduled panel brightness and Eye Comfort"
       }
@@ -70,14 +70,14 @@
       "manifest": {
         "id": "org.webosbrew.arcguard",
         "title": "ARC Guard",
-        "version": "1.0.9",
+        "version": "1.0.10",
         "type": "web",
         "iconUri": "https://raw.githubusercontent.com/vibribbonee/arcguard/main/app/icon.png",
         "sourceUrl": "https://github.com/vibribbonee/arcguard",
         "rootRequired": true,
-        "ipkUrl": "https://github.com/vibribbonee/arcguard/releases/download/v1.0.9/ARCGuard_1.0.9.ipk",
+        "ipkUrl": "https://github.com/vibribbonee/arcguard/releases/download/v1.0.10/ARCGuard_1.0.10.ipk",
         "ipkHash": {
-          "sha256": "9635f8bcdba084d237cf0193dd662a37849f130d78df410ce0d703e1c4894132"
+          "sha256": "067f647d722f120c78f3bfab6c73e16dbe336a5f9ffe3e5e8f8d8e1fb36cbaff"
         },
         "appDescription": "Rooted webOS TV helper that monitors Sound Out and can cautiously restore HDMI ARC/eARC when the selected output changes."
       }
