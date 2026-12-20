@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — new icon
+
+- New icon: the TV's cable to the speaker, locked.
+
 ## 1.1.0 — built for the remote, sets itself up
 
 - One row per setting: Up and Down pick, Left and Right change, Back returns to the menu. Changes save on their own; no Save button or dropdowns.
