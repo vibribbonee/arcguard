@@ -2,7 +2,7 @@
 
 ## Components
 
-- `app/index.html`, `app/style.css`, and `app/app.js` provide the three-tab UI.
+- `app/index.html`, `app/style.css`, and `app/app.js` provide the TV screen: a menu of sections, one row per setting, built from a list of section definitions in `app.js`. Changes save on their own.
 - The UI uses the Homebrew Channel service `luna://org.webosbrew.hbchannel.service/exec` to run restricted command strings as root on an already-rooted TV.
 - `app/boot.sh` is linked into `/var/lib/webosbrew/init.d/` when the user chooses to install/repair the boot service. The startup hook must return promptly, so it launches the watcher in the background.
 - On app launch, the UI checks the installed hook and recorded watcher process. If the hook is still installed and the watcher is stopped, it invokes the hook to recover the process. If the Homebrew root service is temporarily unavailable, the UI retries while the app remains open.
@@ -25,7 +25,8 @@ These endpoints are community-documented internal webOS TV APIs rather than a st
 - Never issue a set request if the query reports that the target already matches.
 - Request suppression is intended to prevent repeated switching while the reported state remains unchanged.
 - A user can disable enforcement or remove the startup hook.
-- The app starts with focus on the Status tab and moves focus between visible controls with the remote's directional keys.
+- Up and Down move between rows, Left and Right change a value, OK runs an action, Back returns to the menu. The cursor stays on its row when the screen updates.
+- The watcher writes its version into `status.json`; the app restarts a watcher whose version differs, and the watcher restarts itself (same PID) when its script changes.
 - The project should not modify system partitions. The only persistent startup change is the app's symlink in `/var/lib/webosbrew/init.d/`.
 
 ## Design caveat

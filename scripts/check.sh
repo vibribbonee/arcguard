@@ -17,14 +17,18 @@ const html = fs.readFileSync(htmlPath, 'utf8');
 if (!metadata.id || !metadata.version || metadata.type !== 'web' || metadata.main !== 'index.html') {
   throw new Error('app/appinfo.json is missing required metadata or has unexpected type/main values.');
 }
-if (!html.includes(`ARC Guard ${metadata.version}`)) {
-  throw new Error(`The footer version in index.html must match appinfo.json version ${metadata.version}.`);
-}
+// The version lives only in appinfo.json; the app reads it from there at run time.
+if (/\b\d+\.\d+\.\d+\b/.test(html)) throw new Error('index.html must not contain a hard-coded version.');
 for (const path of [bootPath, watcherPath]) {
   fs.accessSync(path, fs.constants.R_OK | fs.constants.X_OK);
 }
-for (const id of ['pageStatus', 'pageSettings', 'pageService']) {
-  if (!html.includes(`id="${id}"`)) throw new Error(`Missing UI panel ${id}`);
+for (const id of ['menu', 'pane', 'help', 'toast']) {
+  if (!html.includes(`id="${id}"`)) throw new Error(`Missing UI element ${id}`);
 }
+const js = fs.readFileSync(require('path').join(require('path').dirname(htmlPath), 'app.js'), 'utf8');
+const refs = [...js.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]);
+for (const id of refs) if (!html.includes(`id="${id}"`)) throw new Error(`app.js uses missing id ${id}`);
+// Old webOS browsers: no optional chaining or nullish coalescing.
+if (/\?\.[a-zA-Z(\[]|\?\?/.test(js)) throw new Error('app.js uses syntax older webOS browsers do not support.');
 console.log(`Source checks passed for ARC Guard ${metadata.version} (${metadata.id}).`);
 NODE

@@ -7,16 +7,15 @@ Keep your soundbar selected on a rooted LG webOS TV. ARC Guard restores HDMI ARC
 ## Features
 
 - **Restore HDMI ARC/eARC.** Switch back to your soundbar automatically when the TV selects another output.
-- **Test or pause.** Apply the preferred output once, or pause monitoring for 30 minutes to use TV speakers.
-- **Start with the TV.** Install the boot service and see the current output, last action, and correction count.
+- **Test or pause.** Switch once to try an output, or pause for 30 minutes to use the TV speakers.
+- **Sets itself up.** One OK starts it with the TV. It restarts its watcher if it stops, and after an update.
 
-![ARC Guard’s preferred output, enforcement, and timing settings](docs/output-settings.jpg)
+![ARC Guard’s Sound Out settings and the current output](docs/output-settings.jpg)
 
 ## Install
 
 1. Open **Homebrew Channel → Settings → Add repository** and enter the [Homebrew catalog URL](https://raw.githubusercontent.com/vibribbonee/webos-homebrew-catalog/main/repo.json), or download the [IPK from Releases](https://github.com/vibribbonee/arcguard/releases/latest).
-2. Open ARC Guard, select **HDMI ARC / eARC**, and leave enforcement off while you test **Apply preferred output now** when the TV is on a different output. Enable enforcement once sound works.
-3. Use **Service & Help** to install the boot hook if you want ARC Guard to start with the TV.
+2. Open ARC Guard and press OK on **Set up**. It keeps Sound Out on the soundbar output in use now. Changes save on their own.
 
 Version 1.0.9 was tested on LG UP78 (43UP78006LB), webOS 6.3.2-425. Sound Out options vary by model and firmware.
 

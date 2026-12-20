@@ -1,6 +1,6 @@
 {
   "id": "org.webosbrew.arcguard",
-  "version": "1.0.10",
+  "version": "1.1.0",
   "vendor": "Arc Guard Homebrew",
   "type": "web",
   "main": "index.html",
@@ -9,5 +9,5 @@
   "largeIcon": "icon.png",
   "disableBackHistoryAPI": true,
   "supportTouchMode": false,
-  "appDescription": "Rooted webOS TV helper that monitors Sound Out and can cautiously restore HDMI ARC/eARC when the selected output changes."
+  "appDescription": "Switches Sound Out back to HDMI ARC/eARC when the TV changes it."
 }

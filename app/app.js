@@ -1,422 +1,333 @@
-(function () {
+(function(){
   'use strict';
-  var APP_ID = 'org.webosbrew.arcguard';
-  var DATA = '/var/lib/webosbrew/arcguard';
-  var HOOK = '/var/lib/webosbrew/init.d/50-orgwebosbrew-arcguard';
-  var APPDIR = '/media/developer/apps/usr/palm/applications/' + APP_ID;
-  var WATCH = APPDIR + '/bin/arcguard-watch.sh';
-  var busy = false;
-  var labels = {
-    external_arc: 'HDMI ARC / eARC', tv_speaker: 'TV internal speakers', external_optical: 'Optical',
-    bt_soundbar: 'Bluetooth soundbar', lineout: 'Line out', headphone: 'Headphones',
-    unknown: 'Unknown / unavailable'
-  };
-  function $(id) { return document.getElementById(id); }
-  function toast(text) {
-    var node = $('toast'); node.textContent = text; node.style.display = 'block';
-    clearTimeout(toast.timer); toast.timer = setTimeout(function () { node.style.display = 'none'; }, 3200);
-  }
-  function setBusy(value) {
-    busy = value;
-    ['refreshBtn','applyBtn','saveBtn','pauseBtn','resumeBtn','installBtn','removeBtn'].forEach(function (id) { $(id).disabled = value; });
-  }
-  function pickerList(trigger) {
-    return $(trigger.getAttribute('aria-controls'));
-  }
-  function getPickerValue(id) {
-    return $(id).getAttribute('data-value');
-  }
-  function setPickerValue(id, value) {
-    var trigger = $(id);
-    var list = pickerList(trigger);
-    var options = Array.prototype.slice.call(list.querySelectorAll('[role=option]'));
-    var selected = options.filter(function (option) { return option.getAttribute('data-value') === String(value); })[0] || options[0];
-    if (!selected) return;
-    trigger.setAttribute('data-value', selected.getAttribute('data-value'));
-    trigger.querySelector('.picker-current').textContent = selected.textContent;
-    options.forEach(function (option) {
-      option.setAttribute('aria-selected', option === selected ? 'true' : 'false');
+  // ARC Guard TV app. The screen is built from SECTIONS: each section lists its rows, and each
+  // row is one setting (toggle or choice), an action or a line of information.
+  // Changes save on their own; the background watcher keeps running with the app closed.
+  var APP_ID='org.webosbrew.arcguard';
+  var DATA='/var/lib/webosbrew/arcguard';
+  var HOOK='/var/lib/webosbrew/init.d/50-orgwebosbrew-arcguard';
+  var APPDIR='/media/developer/apps/usr/palm/applications/'+APP_ID;
+  var WATCH=APPDIR+'/bin/arcguard-watch.sh';
+  var $=function(id){return document.getElementById(id);};
+  var OUTPUTS=[['external_arc','HDMI ARC / eARC'],['external_optical','Optical'],['bt_soundbar','Bluetooth soundbar'],['lineout','Line out'],['headphone','Headphones'],['tv_speaker','TV speakers']];
+  var OTHER={external_speaker:'External speaker',tv_external_speaker:'TV + external speaker',lgSoundSync:'LG Sound Sync',wisa_speaker:'WiSA speaker',tv_speaker_headphone:'TV speakers + headphones',alsa:'Audio device',null:'None',unknown:'Unknown'};
+  function outputName(id){var o=OUTPUTS.filter(function(x){return x[0]===id;})[0];return o?o[1]:(OTHER[id]||id||'Unknown');}
+
+  // ---- Talking to the TV (Homebrew Channel root exec) ----------------------------------------
+  function sh(s){return "'"+String(s).replace(/'/g,"'\\''")+"'";}
+  function rootExec(command,timeoutMs){
+    timeoutMs=Number(timeoutMs)||12000;
+    var wrapped='( '+command+' ); __ag_rc=$?; printf "\\nARCGUARD_EXIT=%s\\n" "$__ag_rc"';
+    return new Promise(function(resolve,reject){
+      var done=false,timer=0;
+      function finish(result){
+        if(done)return;done=true;clearTimeout(timer);
+        if(!result||result.returnValue===false||result.error){reject(new Error((result&&(result.errorText||result.error))||'the TV refused the command'));return;}
+        var raw=String(result.stdoutString!==undefined?result.stdoutString:(result.stdout||''));
+        var m=raw.match(/\r?\n?ARCGUARD_EXIT=(\d+)\s*$/);var out=raw.replace(/\r?\n?ARCGUARD_EXIT=\d+\s*$/,'');
+        if(m&&m[1]!=='0'){reject(new Error(String(result.stderrString||'').trim().slice(-200)||'command failed ('+m[1]+')'));return;}
+        resolve(out);
+      }
+      function failed(e){if(done)return;done=true;clearTimeout(timer);reject(new Error((e&&(e.errorText||e.message))||'the TV did not answer'));}
+      try{
+        if(window.webOS&&webOS.service&&webOS.service.request)webOS.service.request('luna://org.webosbrew.hbchannel.service',{method:'exec',parameters:{command:wrapped},onSuccess:finish,onFailure:failed});
+        else if(window.PalmServiceBridge){var bridge=new PalmServiceBridge();bridge.onservicecallback=function(p){try{finish(JSON.parse(p));}catch(e){failed(e);}};bridge.call('luna://org.webosbrew.hbchannel.service/exec',JSON.stringify({command:wrapped}));}
+        else{failed(new Error('this only works on the TV'));return;}
+      }catch(e){failed(e);return;}
+      timer=setTimeout(function(){failed(new Error('the TV did not answer'));},timeoutMs);
     });
   }
-  function closePicker(trigger, restoreFocus) {
-    var list = pickerList(trigger);
-    list.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.closest('.remote-picker').classList.remove('open', 'opens-up');
-    list.style.maxHeight = '';
-    if (restoreFocus) trigger.focus();
+  function keyValues(out){var v={};String(out).split(/\r?\n/).forEach(function(line){var i=line.indexOf('=');if(i>0)v[line.slice(0,i).trim()]=line.slice(i+1).trim();});return v;}
+
+  // ---- State ---------------------------------------------------------------------------------
+  var DEFAULTS={enabled:'0',target:'external_arc',interval:'3',startup_delay:'20',pause_until:'0'};
+  var cfg={};Object.keys(DEFAULTS).forEach(function(k){cfg[k]=DEFAULTS[k];});
+  var svc={reachable:false,configured:false,installed:false,running:false,watcherVersion:'',appVersion:'',status:null};
+  var ui={section:'sound',busy:false,confirm:'',dirty:false,lastRecovery:0,started:false};
+  function nowSeconds(){return Math.floor(Date.now()/1000);}
+  function paused(){return Number(cfg.pause_until)>nowSeconds();}
+  function clock(sec){var d=new Date(sec*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
+  function set(key,value){
+    if(!svc.installed){toast('Set up ARC Guard first.','error');return false;}
+    value=String(value);if(cfg[key]===value)return false;
+    cfg[key]=value;ui.dirty=true;queueSave();render();return true;
   }
-  function openPicker(trigger) {
-    Array.prototype.slice.call(document.querySelectorAll('.picker-trigger[aria-expanded="true"]')).forEach(function (other) {
-      if (other !== trigger) closePicker(other, false);
+
+  // ---- Row builders --------------------------------------------------------------------------
+  function toggle(key,label,extra){return Object.assign({id:key,type:'toggle',label:label,get:function(){return cfg[key]==='1';},set:function(v){set(key,v?'1':'0');}},extra||{});}
+  function choice(key,label,options,extra){return Object.assign({id:key,type:'choice',label:label,options:options,get:function(){return cfg[key];},set:function(v){set(key,v);}},extra||{});}
+  function action(id,label,value,run,extra){return Object.assign({id:id,type:'action',label:label,value:value,run:run},extra||{});}
+  function info(id,label,value,extra){return Object.assign({id:id,type:'info',label:label,value:value},extra||{});}
+  function disableAll(rows,off){if(off)rows.forEach(function(r){r.disabled=true;});return rows;}
+
+  // ---- Sections ------------------------------------------------------------------------------
+  var SECTIONS=[
+    {id:'sound',title:'Sound Out',rows:soundRows},
+    {id:'timing',title:'Timing',rows:timingRows},
+    {id:'service',title:'TV service',rows:serviceRows}
+  ];
+  function setupRow(){
+    if(!svc.reachable)return action('setup','TV not reachable','Try again',function(){refresh(true);},{warn:true,hint:'Needs Homebrew Channel with root.'});
+    if(!svc.installed)return action('setup','Not set up yet','Set up',setUp,{warn:true,hint:'One step: starts ARC Guard with the TV and keeps your current soundbar output.'});
+    return null;
+  }
+  function soundRows(){
+    var rows=[toggle('enabled','Guard Sound Out',{hint:'Switches back when the TV changes Sound Out on its own.'}),
+      choice('target','Keep on',OUTPUTS,{hint:'Use Switch now to test a new choice.'}),
+      action('pause','Pause',paused()?'Until '+clock(Number(cfg.pause_until))+' · Resume':'30 min',togglePause,{hint:'For using the TV speakers for a while.'}),
+      action('apply','Switch now','Switch',applyNow,{hint:'Sends one switch to the TV, only if Sound Out is different.'})];
+    var setup=setupRow();
+    return setup?[setup].concat(disableAll(rows,!svc.installed)):rows;
+  }
+  function timingRows(){
+    return disableAll([choice('interval','Check every',[['2','2 s'],['3','3 s'],['5','5 s'],['10','10 s']],{hint:'Faster notices changes sooner.'}),
+      choice('startup_delay','Wait after TV start',[['0','No wait'],['10','10 s'],['20','20 s'],['45','45 s'],['90','90 s']],{hint:'Lets the soundbar connect first.'})],!svc.installed);
+  }
+  function serviceRows(){
+    var state=!svc.reachable?'Not reachable':!svc.installed?'Not set up':svc.running?'Running':'Stopped';
+    var rows=[action('service','Watcher',state,setUp,{warn:!svc.reachable||!svc.installed||!svc.running,hint:'OK sets it up again. Your settings are kept.'})];
+    if(svc.installed)rows.push(action('remove','Start with the TV',ui.confirm==='remove'?'Press OK again to stop':'On',removeService,{hint:'OK stops ARC Guard starting with the TV.'}));
+    rows.push(action('refresh','Status',svc.reachable?'Refresh':'Try again',function(){refresh(true);}));
+    rows.push(info('version','Version','App '+(svc.appVersion||'?')+(svc.running&&svc.watcherVersion&&svc.watcherVersion!==svc.appVersion?' · watcher '+svc.watcherVersion:'')));
+    return rows;
+  }
+
+  // ---- Rendering -----------------------------------------------------------------------------
+  var currentRows=[],menu=$('menu'),pane=$('pane');
+  function section(){return SECTIONS.filter(function(s){return s.id===ui.section;})[0]||SECTIONS[0];}
+  function renderMenu(){
+    menu.textContent='';
+    SECTIONS.forEach(function(s){var b=document.createElement('button');b.textContent=s.title;b.setAttribute('data-section',s.id);b.className=s.id===ui.section?'current':'';
+      b.addEventListener('click',function(){select(s.id);b.focus();});b.addEventListener('mousemove',function(){if(document.activeElement!==b)b.focus();});
+      b.addEventListener('focus',function(){if(ui.section!==s.id)select(s.id);setHelp('');});menu.appendChild(b);});
+  }
+  function select(id){ui.section=id;ui.confirm='';pane.scrollTop=0;Array.prototype.forEach.call(menu.children,function(b){b.className=b.getAttribute('data-section')===id?'current':'';});render();}
+  function valueText(row){
+    if(row.type==='toggle')return row.get()?'On':'Off';
+    if(row.type==='choice'){var v=row.get(),o=row.options.filter(function(x){return x[0]===v;})[0];return o?o[1]:v;}
+    return typeof row.value==='function'?row.value():row.value;
+  }
+  function atEnd(row,dir){
+    if(row.type==='choice'){var i=row.options.map(function(o){return o[0];}).indexOf(row.get());return dir<0?i<=0:i>=row.options.length-1;}
+    if(row.type==='toggle')return dir<0?!row.get():row.get();
+    return false;
+  }
+  function adjustable(row){return row&&!row.disabled&&(row.type==='toggle'||row.type==='choice');}
+  function focusable(row){return row.type!=='info'&&!row.disabled;}
+  function render(){
+    var active=document.activeElement,focusId=active&&active.getAttribute&&active.getAttribute('data-row');
+    var keepIndex=focusId?currentRows.filter(focusable).map(function(r){return r.id;}).indexOf(focusId):-1;
+    currentRows=section().rows();
+    var frag=document.createDocumentFragment(),h=document.createElement('h2');h.textContent=section().title;frag.appendChild(h);
+    currentRows.forEach(function(row){
+      var el=document.createElement('div');el.className='row '+row.type+(row.disabled?' disabled':'')+(row.warn?' warn':'');el.setAttribute('data-row',row.id);
+      if(focusable(row))el.tabIndex=-1;
+      var label=document.createElement('span');label.className='label';label.textContent=row.label;
+      var value=document.createElement('span');value.className='value';
+      var text=document.createElement('span');text.textContent=valueText(row);if(row.type==='toggle'&&row.get())text.className='on';
+      if(adjustable(row)){
+        var left=document.createElement('span'),right=document.createElement('span');left.textContent='‹';right.textContent='›';
+        left.className='arrow'+(atEnd(row,-1)?' end':'');right.className='arrow'+(atEnd(row,1)?' end':'');
+        left.addEventListener('click',function(e){e.stopPropagation();adjust(row,-1);});right.addEventListener('click',function(e){e.stopPropagation();adjust(row,1);});
+        value.appendChild(left);value.appendChild(text);value.appendChild(right);
+      }else{text.className=(text.className+' plain').trim();value.appendChild(text);}
+      el.appendChild(label);el.appendChild(value);
+      if(focusable(row)){
+        el.addEventListener('click',function(){el.focus();press(row);});
+        el.addEventListener('mousemove',function(){if(document.activeElement!==el)el.focus({preventScroll:true});});
+        el.addEventListener('focus',function(){showHelp(row);});
+      }
+      frag.appendChild(el);
     });
-    var list = pickerList(trigger);
-    var wrapper = trigger.closest('.remote-picker');
-    list.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    wrapper.classList.add('open');
-    var view = trigger.closest('.views');
-    var viewRect = view.getBoundingClientRect();
-    var triggerRect = trigger.getBoundingClientRect();
-    var maxHeight = Math.min(300, Math.floor(window.innerHeight * 0.38));
-    var below = viewRect.bottom - triggerRect.bottom - 10;
-    var above = triggerRect.top - viewRect.top - 10;
-    var openUp = below < Math.min(list.scrollHeight, maxHeight) && above > below;
-    wrapper.classList.toggle('opens-up', openUp);
-    list.style.maxHeight = Math.max(80, Math.min(maxHeight, openUp ? above : below)) + 'px';
-    var selected = list.querySelector('[aria-selected="true"]') || list.querySelector('[role=option]');
-    if (selected) {
-      selected.focus();
-      selected.scrollIntoView({ block: 'nearest' });
+    pane.textContent='';pane.appendChild(frag);
+    // Re-rendering replaces the rows, so put the cursor back where it was. The remote must never lose it.
+    if(focusId&&!menu.contains(document.activeElement)){
+      var rows=rowElements(),same=pane.querySelector('[data-row="'+focusId+'"]');
+      var target=same&&same.tabIndex===-1?same:rows[Math.max(0,Math.min(keepIndex,rows.length-1))];
+      if(target)target.focus({preventScroll:true});else focusMenu();
     }
+    updateSide();
   }
-  function bindPickers() {
-    Array.prototype.slice.call(document.querySelectorAll('.picker-trigger')).forEach(function (trigger) {
-      var list = pickerList(trigger);
-      trigger.addEventListener('click', function () {
-        if (trigger.getAttribute('aria-expanded') === 'true') closePicker(trigger, true);
-        else openPicker(trigger);
-      });
-      Array.prototype.slice.call(list.querySelectorAll('[role=option]')).forEach(function (option, index, options) {
-        option.addEventListener('click', function () {
-          setPickerValue(trigger.id, option.getAttribute('data-value'));
-          closePicker(trigger, true);
-        });
-        option.addEventListener('keydown', function (event) {
-          var code = event.keyCode || event.which;
-          var up = event.key === 'ArrowUp' || code === 38;
-          var down = event.key === 'ArrowDown' || code === 40;
-          var horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight' || code === 37 || code === 39;
-          var back = event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Back' || event.key === 'GoBack' || code === 8 || code === 27 || code === 461;
-          if (back) {
-            event.preventDefault();
-            event.stopPropagation();
-            closePicker(trigger, true);
-          } else if (horizontal) {
-            closePicker(trigger, true);
-          } else if (up || down) {
-            var next = index + (up ? -1 : 1);
-            if (next >= 0 && next < options.length) {
-              event.preventDefault();
-              options[next].focus();
-              options[next].scrollIntoView({ block: 'nearest' });
-            } else {
-              closePicker(trigger, true);
-            }
-          }
-        });
-      });
-    });
-    document.addEventListener('click', function (event) {
-      Array.prototype.slice.call(document.querySelectorAll('.picker-trigger[aria-expanded="true"]')).forEach(function (trigger) {
-        if (!trigger.closest('.remote-picker').contains(event.target)) closePicker(trigger, false);
-      });
-    });
+  function rowElements(){return Array.prototype.slice.call(pane.querySelectorAll('.row[tabindex]'));}
+  function rowFor(el){var id=el&&el.getAttribute&&el.getAttribute('data-row');return currentRows.filter(function(r){return r.id===id;})[0];}
+  function setHelp(text){$('help').textContent=text||'';}
+  function showHelp(row){setHelp(typeof row.hint==='function'?row.hint():row.hint);}
+
+  // ---- Changing values -----------------------------------------------------------------------
+  function adjust(row,dir){
+    if(!adjustable(row))return;
+    if(row.type==='toggle'){row.set(dir>0);return;}
+    var values=row.options.map(function(o){return o[0];}),i=values.indexOf(row.get());
+    row.set(values[Math.max(0,Math.min(values.length-1,(i<0?0:i)+dir))]);
   }
-  function rootExec(command) {
-    return new Promise(function (resolve, reject) {
-      function unpack(result) {
-        if (result && result.error) { reject(new Error(result.error)); return; }
-        resolve((result && (result.stdoutString !== undefined ? result.stdoutString : result.stdout)) || '');
-      }
-      function failed(error) { reject(new Error((error && (error.errorText || error.message)) || 'Root execution request failed.')); }
-      if (window.webOS && webOS.service && webOS.service.request) {
-        webOS.service.request('luna://org.webosbrew.hbchannel.service', {
-          method: 'exec', parameters: { command: command }, onSuccess: unpack, onFailure: failed
-        });
-        return;
-      }
-      if (window.PalmServiceBridge) {
-        var bridge = new PalmServiceBridge();
-        bridge.onservicecallback = function (payload) {
-          try { unpack(JSON.parse(payload)); } catch (e) { failed(e); }
-        };
-        bridge.call('luna://org.webosbrew.hbchannel.service/exec', JSON.stringify({ command: command }));
-        return;
-      }
-      reject(new Error('No webOS Luna bridge is available in this app context.'));
-    });
+  function press(row){
+    if(!row||row.disabled)return;
+    if(row.type==='toggle')row.set(!row.get());
+    else if(row.type==='choice'){var values=row.options.map(function(o){return o[0];});row.set(values[(values.indexOf(row.get())+1)%values.length]);}
+    else if(row.type==='action'&&!ui.busy)row.run();
   }
-  function b64Ascii(s) { return btoa(s); }
-  function escapeSh(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
-  function readFile(path) { return rootExec('cat ' + escapeSh(path) + ' 2>/dev/null || true'); }
-  function stopWatcherCommand() {
-    var pidFile = DATA + '/watcher.pid';
-    return 'if [ -f ' + escapeSh(pidFile) + ' ]; then pid=$(cat ' + escapeSh(pidFile) + ' 2>/dev/null); case "$pid" in ""|*[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null && tr \'\\000\' \' \' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fq ' + escapeSh(WATCH) + '; then kill "$pid" 2>/dev/null || true; fi ;; esac; rm -f ' + escapeSh(pidFile) + '; fi';
-  }
-  function readSettings() {
-    return readFile(DATA + '/config.env').then(function (raw) {
-      var out = {};
-      String(raw).split(/\r?\n/).forEach(function (line) {
-        var p = line.indexOf('='); if (p > 0) out[line.slice(0,p)] = line.slice(p+1).trim();
-      });
-      if (out.enabled !== '0' && out.enabled !== '1') out.enabled = '0';
-      if (!labels[out.target] || out.target === 'unknown' || out.target === 'alsa') out.target = 'external_arc';
-      if (!['2','3','5','10'].includes(out.interval)) out.interval = '3';
-      if (!['0','10','20','45','90'].includes(out.startup_delay)) out.startup_delay = '20';
-      if (!/^\d+$/.test(out.pause_until || '')) out.pause_until = '0';
-      return out;
-    });
-  }
-  function saveSettings(extra) {
-    var settings = {
-      enabled: $('enabled').checked ? '1' : '0', target: getPickerValue('target'),
-      interval: getPickerValue('interval'), startup_delay: getPickerValue('startupDelay'),
-      pause_until: extra && extra.pause_until !== undefined ? String(extra.pause_until) : ((lastSettings && lastSettings.pause_until) || '0')
-    };
-    var config = 'enabled=' + settings.enabled + '\ntarget=' + settings.target + '\ninterval=' + settings.interval + '\nstartup_delay=' + settings.startup_delay + '\npause_until=' + settings.pause_until + '\n';
-    return rootExec('mkdir -p ' + escapeSh(DATA) + ' && printf %s ' + escapeSh(b64Ascii(config)) + ' | base64 -d > ' + escapeSh(DATA + '/config.env') + ' && chmod 600 ' + escapeSh(DATA + '/config.env')).then(function () {
-      lastSettings = settings; return settings;
-    });
-  }
-  var lastSettings = null;
-  function applySettings(s) {
-    lastSettings = s;
-    $('enabled').checked = s.enabled === '1';
-    setPickerValue('target', labels[s.target] ? s.target : 'external_arc');
-    setPickerValue('interval', s.interval); setPickerValue('startupDelay', s.startup_delay);
-    $('targetOutputReadout').textContent = labels[s.target] || s.target;
-  }
-  function showStatus(raw, runtime) {
-    var s;
-    try { s = JSON.parse(String(raw).trim()); } catch (_) { s = null; }
-    if (!s || typeof s !== 'object') {
-      $('serviceBadge').className = 'badge ' + (runtime.watcherRunning ? 'muted' : 'off');
-      $('serviceBadge').textContent = runtime.watcherRunning ? 'Watcher starting' : 'Watcher stopped';
-      $('currentOutput').textContent = 'Not reporting'; $('lastAction').textContent = 'Waiting for watcher';
-      $('statusDetail').textContent = runtime.watcherRunning
-        ? 'The watcher is running and waiting for its first status update.'
-        : runtime.hookInstalled
-          ? 'The watcher has not started. Check Diagnostics and Homebrew root access.'
-          : 'The watcher is not running. Install the boot service, then reopen ARC Guard.';
-      $('corrections').textContent = '—'; return;
+
+  // ---- Remote navigation ---------------------------------------------------------------------
+  function focusMenu(){var b=menu.querySelector('[data-section="'+ui.section+'"]');if(b)b.focus();}
+  function enterPane(){var rows=rowElements();if(rows.length)rows[0].focus();}
+  document.addEventListener('keydown',function(e){
+    var k=e.keyCode,inMenu=menu.contains(document.activeElement),inPane=pane.contains(document.activeElement);
+    if(k===461||k===27||k===8){if(inPane){focusMenu();e.preventDefault();}return;}
+    if(!inMenu&&!inPane){if((k>=37&&k<=40)||k===13){focusMenu();e.preventDefault();}return;}
+    if(inMenu){
+      var buttons=Array.prototype.slice.call(menu.children),i=buttons.indexOf(document.activeElement);
+      if(k===38&&i>0)buttons[i-1].focus();else if(k===40&&i<buttons.length-1)buttons[i+1].focus();else if(k===39||k===13)enterPane();else return;
+      e.preventDefault();return;
     }
-    $('serviceBadge').className = 'badge ' + (!runtime.watcherRunning ? 'muted' : (s.enabled ? 'on' : 'off'));
-    $('serviceBadge').textContent = !runtime.watcherRunning ? 'Watcher stopped' : (s.enabled ? 'Enforcement enabled' : 'Enforcement disabled');
-    $('currentOutput').textContent = labels[s.current] || s.current || 'Unknown';
-    $('targetOutputReadout').textContent = labels[s.target] || s.target || '—';
-    $('lastAction').textContent = s.lastAction || '—';
-    $('corrections').textContent = (s.corrections === undefined ? '0' : String(s.corrections));
-    var checked = s.lastCheck ? new Date(Number(s.lastCheck) * 1000).toLocaleTimeString() : 'not yet';
-    var pauseText = s.pausedUntil && Number(s.pausedUntil) > Math.floor(Date.now()/1000) ? ' · paused until ' + new Date(Number(s.pausedUntil)*1000).toLocaleTimeString() : '';
-    $('statusDetail').textContent = 'Last check: ' + checked + pauseText + (runtime.watcherRunning ? ' · watcher running' : ' · watcher not running');
-    $('errorLine').textContent = s.lastError ? s.lastError : 'No errors reported.';
+    var rows=rowElements(),j=rows.indexOf(document.activeElement),row=rowFor(document.activeElement);
+    if(k===38){if(j>0)rows[j-1].focus();}
+    else if(k===40){if(j<rows.length-1)rows[j+1].focus();}
+    else if(k===37){if(adjustable(row))adjust(row,-1);else focusMenu();}
+    else if(k===39){if(adjustable(row))adjust(row,1);}
+    else if(k===13){if(!e.repeat)press(row);}
+    else return;
+    e.preventDefault();
+  });
+
+  // ---- Saving --------------------------------------------------------------------------------
+  var saveTimer=0,saving=false,savedTimer=0;
+  function configText(){return Object.keys(DEFAULTS).map(function(k){return k+'='+cfg[k];}).join('\n')+'\n';}
+  function writeConfig(){
+    if(Object.keys(cfg).some(function(k){return !/^[a-z0-9_]*$/.test(cfg[k]);}))return Promise.reject(new Error('invalid value'));
+    return rootExec('mkdir -p '+sh(DATA)+' && printf %s '+sh(btoa(configText()))+' | base64 -d > '+sh(DATA+'/config.env.new')+' && chmod 600 '+sh(DATA+'/config.env.new')+' && mv '+sh(DATA+'/config.env.new')+' '+sh(DATA+'/config.env'));
   }
-  function readRuntimeState() {
-    var pidFile = DATA + '/watcher.pid';
-    var command = 'installed=0; running=0; ' +
-      'if [ -x ' + escapeSh(HOOK) + ' ] && [ "$(readlink ' + escapeSh(HOOK) + ' 2>/dev/null)" = ' + escapeSh(APPDIR + '/boot.sh') + ' ]; then installed=1; fi; ' +
-      'if [ -f ' + escapeSh(pidFile) + ' ]; then pid=$(cat ' + escapeSh(pidFile) + ' 2>/dev/null); case "$pid" in ""|*[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null && tr \'\\000\' \' \' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fq ' + escapeSh(WATCH) + '; then running=1; fi ;; esac; fi; ' +
-      'printf "%s %s\\n" "$installed" "$running"';
-    return rootExec(command).then(function (raw) {
-      var parts = String(raw).trim().split(/\s+/);
-      return { hookInstalled: parts[0] === '1', watcherRunning: parts[1] === '1' };
-    });
+  function queueSave(){clearTimeout(saveTimer);saveTimer=setTimeout(flush,600);}
+  function flush(){
+    if(saving){queueSave();return Promise.resolve();}
+    if(!ui.dirty)return Promise.resolve();
+    saving=true;ui.dirty=false;
+    return writeConfig().then(function(){var s=$('saved');s.hidden=false;clearTimeout(savedTimer);savedTimer=setTimeout(function(){s.hidden=true;},1800);})
+      .catch(function(){ui.dirty=true;toast('Not saved yet: the TV didn\'t answer. It retries on its own.','error');setTimeout(function(){refresh();},300);})
+      .then(function(){saving=false;});
   }
-  function recoverWatcherOnLaunch() {
-    return readRuntimeState().then(function (state) {
-      if (!state.hookInstalled || state.watcherRunning) return state;
-      return rootExec(escapeSh(HOOK) + ' && sleep 1').then(readRuntimeState).then(function (afterStart) {
-        if (afterStart.watcherRunning) toast('ARC Guard found the watcher stopped and started it again.');
-        else $('errorLine').textContent = 'The boot hook ran, but ARC Guard could not confirm that the watcher started.';
-        return afterStart;
+  function flushNow(){clearTimeout(saveTimer);return flush();}
+
+  // ---- Status --------------------------------------------------------------------------------
+  var STATUS_COMMAND='echo AG_OK=1; echo APP_VERSION=$(sed -n \'s/^[[:space:]]*"version":[[:space:]]*"\\([0-9.]*\\)".*/\\1/p\' '+sh(APPDIR+'/appinfo.json')+' | head -n 1); '+
+    'if [ -f '+sh(DATA+'/config.env')+' ]; then echo CONFIG_PRESENT=1; sed -n "s/^/CFG_/p" '+sh(DATA+'/config.env')+'; fi; '+
+    'if [ -x '+sh(HOOK)+' ] && [ "$(readlink '+sh(HOOK)+' 2>/dev/null)" = '+sh(APPDIR+'/boot.sh')+' ]; then echo INSTALLED=1; else echo INSTALLED=0; fi; '+
+    'running=0; pid=$(cat '+sh(DATA+'/watcher.pid')+' 2>/dev/null); case "$pid" in ""|*[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null && tr "\\000" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -Fq '+sh(WATCH)+'; then running=1; fi;; esac; echo RUNNING=$running; '+
+    'printf "STATUS_JSON=%s\\n" "$(cat '+sh(DATA+'/status.json')+' 2>/dev/null | head -c 2000)"';
+  function applyStatus(out){
+    var v=keyValues(out);
+    svc.reachable=true;svc.configured=v.CONFIG_PRESENT==='1';svc.installed=v.INSTALLED==='1';svc.running=v.RUNNING==='1';svc.appVersion=v.APP_VERSION||'';
+    if(!ui.dirty&&!saving)Object.keys(DEFAULTS).forEach(function(k){var x=v['CFG_'+k];if(x!==undefined&&/^[a-z0-9_]*$/.test(x))cfg[k]=x;});
+    var st=null;try{st=JSON.parse(v.STATUS_JSON||'');}catch(_){}
+    svc.status=st&&typeof st==='object'?st:null;
+    svc.watcherVersion=svc.status&&svc.status.version?String(svc.status.version):'';
+    return v;
+  }
+  var refreshing=false;
+  function refresh(loud){
+    if(refreshing)return Promise.resolve();refreshing=true;
+    return rootExec(STATUS_COMMAND).then(function(out){if(!/AG_OK=1/.test(out))throw new Error('no status');applyStatus(out);return repair();})
+      .catch(function(e){svc.reachable=false;if(loud)toast('The TV didn\'t answer: '+e.message,'error');})
+      .then(function(){
+        refreshing=false;if(ui.dirty)queueSave();updateHeader();render();
+        // First run: start on the Set up row, so the first OK sets everything up.
+        if(!ui.started){ui.started=true;if(svc.reachable&&!svc.installed&&ui.section==='sound'&&menu.contains(document.activeElement))enterPane();}
       });
+  }
+  // Fix what can be fixed without asking: a stopped watcher is started, and one left running
+  // from an older app version is restarted with the new script (at most every 2 minutes).
+  function repair(){
+    if(!svc.installed||ui.busy)return Promise.resolve();
+    var outdated=svc.running&&svc.watcherVersion!==svc.appVersion;
+    if(svc.running&&!outdated)return Promise.resolve();
+    if(Date.now()-ui.lastRecovery<120000)return Promise.resolve();
+    ui.lastRecovery=Date.now();
+    return rootExec(stopWatcher()+'; '+sh(APPDIR+'/boot.sh')+' && sleep 1').then(function(){return rootExec(STATUS_COMMAND);}).then(function(out){
+      applyStatus(out);
+      if(svc.running)toast(outdated?'ARC Guard updated its watcher.':'The watcher had stopped. It\'s running again.','good');
     });
   }
-  function refresh(reportError) {
-    return Promise.all([readFile(DATA + '/status.json'), readRuntimeState()]).then(function (values) {
-      var state = values[1];
-      showStatus(values[0], state);
-      if (!state.hookInstalled) $('hookStatus').textContent = 'Boot hook not detected. Install the boot service to start the watcher automatically.';
-      else if (state.watcherRunning) $('hookStatus').textContent = 'Boot hook is installed and the watcher process is running.';
-      else $('hookStatus').textContent = 'Boot hook is installed, but the watcher is not running.';
-    }).catch(function (err) {
-      $('serviceBadge').className = 'badge muted';
-      $('serviceBadge').textContent = 'Root service unavailable';
-      $('lastAction').textContent = 'Could not read watcher status';
-      $('statusDetail').textContent = 'ARC Guard could not reach the Homebrew Channel root execution service.';
-      $('hookStatus').textContent = 'Watcher state unavailable because the Homebrew Channel root service did not respond.';
-      $('errorLine').textContent = 'Could not read ARC Guard status: ' + err.message;
-      if (reportError) toast('Could not refresh: ' + err.message);
-    });
+  function stopWatcher(){
+    var pidFile=sh(DATA+'/watcher.pid');
+    return 'pid=$(cat '+pidFile+' 2>/dev/null); case "$pid" in ""|*[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null && tr "\\000" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -Fq '+sh(WATCH)+'; then kill "$pid" 2>/dev/null; fi;; esac; rm -f '+pidFile;
   }
-  function withBusy(fn, refreshAfter) {
-    if (busy) return;
-    setBusy(true); Promise.resolve().then(fn).then(function () { return refreshAfter === false ? null : refresh(); }).catch(function (err) {
-      $('errorLine').textContent = err.message || String(err); toast('Action failed: ' + (err.message || err));
-    }).finally(function () { setBusy(false); });
+  function updateHeader(){
+    var text=!svc.reachable?'TV not reachable':!svc.installed?'Not set up':!svc.running?'Stopped':cfg.enabled!=='1'?'Off':paused()?'Paused':'Guarding';
+    $('statusText').textContent=text;
+    $('statusDot').className='dot '+(!svc.reachable?'bad':!svc.installed||!svc.running?'warn':cfg.enabled==='1'&&!paused()?'ok':'');
   }
-  function save() {
-    return saveSettings().then(function () { toast('Settings saved.'); });
+  function updateSide(){
+    var st=svc.status&&svc.running?svc.status:null;
+    $('nowOutput').textContent=st?outputName(st.current):'—';
+    $('nowState').innerHTML='';
+    if(svc.installed&&svc.running){
+      var b=document.createElement('b');
+      b.textContent=cfg.enabled!=='1'?'Guard off':paused()?'Paused until '+clock(Number(cfg.pause_until)):'Keeping it on '+outputName(cfg.target);
+      $('nowState').appendChild(b);
+    }
+    $('nowAction').textContent=st&&st.lastAction?st.lastAction:'';
+    var n=st?Number(st.corrections)||0:0;
+    $('nowCount').textContent=st?(n===0?'No switches needed':n===1?'Switched back once':'Switched back '+n+' times')+' since the TV started':'';
+    $('nowError').textContent=st&&st.lastError?st.lastError:'';
   }
-  function installHook() {
-    return saveSettings().then(function () {
-      var cmd = 'mkdir -p /var/lib/webosbrew/init.d ' +
-        '&& chmod +x ' + escapeSh(APPDIR + '/boot.sh') + ' ' + escapeSh(APPDIR + '/bin/arcguard-watch.sh') + ' ' +
-        '&& ' + stopWatcherCommand() + ' ' +
-        '&& ln -sfn ' + escapeSh(APPDIR + '/boot.sh') + ' ' + escapeSh(HOOK) + ' ' +
-        '&& ' + escapeSh(APPDIR + '/boot.sh');
-      return rootExec(cmd);
-    }).then(function () { toast('Boot hook installed. Watcher start requested.'); });
+
+  // ---- Actions -------------------------------------------------------------------------------
+  var toastTimer=0;
+  function toast(text,kind){var t=$('toast');t.textContent=text;t.className='toast'+(kind?' '+kind:'');t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.hidden=true;},kind==='error'?7000:4000);}
+  function busy(label,work){
+    if(ui.busy)return Promise.resolve();ui.busy=true;
+    return Promise.resolve().then(work).catch(function(e){toast((label?label+': ':'')+e.message,'error');}).then(function(){ui.busy=false;render();});
   }
-  function removeHook() {
-    return rootExec('rm -f ' + escapeSh(HOOK) + ' && ' + stopWatcherCommand() + '; printf %s ' + escapeSh('{"running":false,"enabled":false,"current":"unknown","target":"external_arc","lastAction":"Boot hook removed","lastError":"","lastCheck":0,"corrections":0,"pausedUntil":0}') + ' > ' + escapeSh(DATA + '/status.json')).then(function () {
-      toast('Boot hook removed and watcher stop requested.');
-    });
-  }
-  function queryCurrentOutput() {
-    return rootExec("luna-send -n 1 -f luna://com.webos.service.apiadapter/audio/getSoundOutput '{}' ").then(function (out) {
-      var text = String(out || '').trim();
-      var response;
-      try { response = JSON.parse(text); } catch (_) { throw new Error("Could not read the current output, so nothing was changed."); }
-      if (!response || response.returnValue === false) {
-        throw new Error('The TV did not confirm the current output, so nothing was changed.');
-      }
-      var current = response.output || response.soundOutput;
-      if (!current || current === 'unknown' || current === 'null') {
-        throw new Error('The current output was not reported, so nothing was changed.');
-      }
+  function confirmed(id){if(ui.confirm===id){ui.confirm='';return true;}ui.confirm=id;render();setTimeout(function(){if(ui.confirm===id){ui.confirm='';render();}},4000);return false;}
+  function currentOutput(){
+    return rootExec("luna-send -n 1 -f luna://com.webos.service.apiadapter/audio/getSoundOutput '{}'").then(function(out){
+      var r;try{r=JSON.parse(String(out).trim());}catch(_){throw new Error('the TV didn\'t report Sound Out');}
+      var current=r&&r.returnValue!==false&&(r.output||r.soundOutput);
+      if(!current||current==='unknown'||current==='null')throw new Error('the TV didn\'t report Sound Out');
       return current;
     });
   }
-  function applyNow() {
-    return saveSettings().then(function (settings) {
-      return queryCurrentOutput().then(function (current) {
-        if (current === settings.target) {
-          toast('Already on ' + (labels[current] || current) + '. No change sent, to avoid interrupting ARC audio.');
-          return { alreadySelected: true };
-        }
-        // When enforcement is enabled, place a one-shot guard before the request
-        // so the background watcher cannot race it and send a duplicate request.
-        var guard = 'current=' + current + '\ntarget=' + settings.target + '\n';
-        var guardWrite = settings.enabled === '1'
-          ? rootExec("printf %s '" + b64Ascii(guard) + "' | base64 -d > " + escapeSh(DATA + '/request-guard.env') + ' && chmod 600 ' + escapeSh(DATA + '/request-guard.env'))
-          : Promise.resolve('');
-        return guardWrite.then(function () {
-          return rootExec("luna-send -n 1 -f luna://com.webos.service.apiadapter/audio/changeSoundOutput '{\"output\":\"" + settings.target + "\"}'");
-        }).then(function (out) {
-          var text = String(out || '').trim();
-          if (text.indexOf('"returnValue":true') >= 0 || text.indexOf('"returnValue": true') >= 0) {
-            toast('Change requested. It will not repeat until the output changes.');
-            return { requested: true };
-          }
-          var detail = text || 'No response from the TV audio service.';
-          try { var response = JSON.parse(text); detail = response.errorText || response.errorCode || text; } catch (_) {}
-          return rootExec('rm -f ' + escapeSh(DATA + '/request-guard.env')).then(function () {
-            throw new Error('webOS did not confirm the output change: ' + detail);
-          });
-        }).catch(function (err) {
-          return rootExec('rm -f ' + escapeSh(DATA + '/request-guard.env')).then(function () { throw err; }, function () { throw err; });
-        });
-      });
+  function setUp(){return busy('Set-up failed',function(){
+    var first=!svc.installed&&!svc.configured;
+    toast('Setting up ARC Guard…');
+    // A new install guards the soundbar output in use now, or HDMI ARC when the TV is on its own speakers.
+    return (first?currentOutput().catch(function(){return '';}):Promise.resolve('')).then(function(current){
+      if(first){cfg.enabled='1';cfg.pause_until='0';cfg.target=OUTPUTS.some(function(o){return o[0]===current;})&&current!=='tv_speaker'?current:'external_arc';}
+      ui.dirty=false;return writeConfig();
+    }).then(function(){
+      return rootExec('mkdir -p /var/lib/webosbrew/init.d && chmod +x '+sh(APPDIR+'/boot.sh')+' '+sh(WATCH)+' && { '+stopWatcher()+'; } && ln -sfn '+sh(APPDIR+'/boot.sh')+' '+sh(HOOK)+' && '+sh(APPDIR+'/boot.sh')+' && sleep 1',20000);
+    }).then(function(){ui.lastRecovery=Date.now();return refresh();}).then(function(){
+      if(!svc.running)throw new Error('the watcher didn\'t start');
+      toast(first?'Set up. Keeping Sound Out on '+outputName(cfg.target)+'.':'Set up again. Your settings are kept.','good');
     });
+  });}
+  function removeService(){if(!confirmed('remove'))return;return busy('Couldn\'t stop it',function(){
+    return rootExec('rm -f '+sh(HOOK)+'; '+stopWatcher()+'; rm -f '+sh(DATA+'/status.json')).then(function(){return refresh();}).then(function(){toast('ARC Guard no longer starts with the TV. Set it up again to undo.','good');});
+  });}
+  function togglePause(){
+    if(paused()){set('pause_until','0');toast('Guarding again.','good');}
+    else if(set('pause_until',String(nowSeconds()+1800)))toast('Paused until '+clock(Number(cfg.pause_until))+'.','good');
+    updateHeader();
   }
-  function pauseFor30() {
-    var until = Math.floor(Date.now()/1000) + 1800;
-    return saveSettings({pause_until: until}).then(function () { toast('Enforcement paused for 30 minutes.'); });
-  }
-  function resume() { return saveSettings({pause_until: 0}).then(function () { toast('Enforcement resumed.'); }); }
-  function activateTab(tabName, moveFocus) {
-    var tabs = Array.prototype.slice.call(document.querySelectorAll('[role=tab][data-view]'));
-    tabs.forEach(function (tab) {
-      var selected = tab.getAttribute('data-view') === tabName;
-      tab.classList.toggle('active', selected);
-      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
-      tab.tabIndex = selected ? 0 : -1;
-      var panel = $('page' + tab.getAttribute('data-view'));
-      if (panel) { panel.hidden = !selected; panel.classList.toggle('active', selected); }
-      if (selected && moveFocus) tab.focus();
-    });
-  }
-  function init() {
-    var recoveryPending = true;
-    var recoveryCheckRunning = false;
-    function tryRecoverWatcher(reportError) {
-      if (recoveryCheckRunning) return Promise.resolve();
-      recoveryCheckRunning = true;
-      return recoverWatcherOnLaunch().then(function () {
-        recoveryPending = false;
-        return refresh();
-      }).catch(function (err) {
-        $('errorLine').textContent = 'Could not check or start the watcher: ' + err.message;
-        if (reportError) toast('ARC Guard could not check the watcher: ' + err.message);
-        return refresh();
-      }).finally(function () { recoveryCheckRunning = false; });
-    }
-    Array.prototype.slice.call(document.querySelectorAll('[role=tab][data-view]')).forEach(function (tab, index, tabs) {
-      tab.addEventListener('click', function () { activateTab(tab.getAttribute('data-view'), false); });
-      tab.addEventListener('keydown', function (event) {
-        var next = index;
-        var keyCode = event.keyCode || event.which;
-        if (event.key === 'ArrowRight' || keyCode === 39) next = (index + 1) % tabs.length;
-        else if (event.key === 'ArrowLeft' || keyCode === 37) next = (index + tabs.length - 1) % tabs.length;
-        else if (event.key === 'Home' || keyCode === 36) next = 0;
-        else if (event.key === 'End' || keyCode === 35) next = tabs.length - 1;
-        else return;
-        event.preventDefault();
-        activateTab(tabs[next].getAttribute('data-view'), true);
-      });
-    });
-    bindPickers();
-    document.addEventListener('keydown', handleDirectionalNavigation);
-    $('refreshBtn').addEventListener('click', function () { withBusy(function () { return refresh(true); }, false); });
-    $('saveBtn').addEventListener('click', function () { withBusy(save); });
-    $('installBtn').addEventListener('click', function () { withBusy(installHook); });
-    $('removeBtn').addEventListener('click', function () { withBusy(removeHook); });
-    $('applyBtn').addEventListener('click', function () { withBusy(applyNow); });
-    $('pauseBtn').addEventListener('click', function () { withBusy(pauseFor30); });
-    $('resumeBtn').addEventListener('click', function () { withBusy(resume); });
-    $('tabStatus').focus();
-    readSettings().then(applySettings).catch(function (err) { toast('Could not read settings: ' + err.message); }).then(function () {
-      return tryRecoverWatcher(true);
-    });
-    window.setInterval(function () {
-      if (recoveryPending) tryRecoverWatcher(false);
-      else refresh(false);
-    }, 5000);
-  }
+  function applyNow(){return busy('Switch failed',function(){
+    var target=cfg.target;
+    return flushNow().then(currentOutput).then(function(current){
+      if(current===target){toast('Already on '+outputName(current)+'. Nothing sent.','good');return;}
+      // While guarding, a one-shot note stops the watcher sending the same switch at the same time.
+      var guard=cfg.enabled==='1'?rootExec('printf %s '+sh(btoa('current='+current+'\ntarget='+target+'\n'))+' | base64 -d > '+sh(DATA+'/request-guard.env')+' && chmod 600 '+sh(DATA+'/request-guard.env')):Promise.resolve();
+      return guard.then(function(){return rootExec("luna-send -n 1 -f luna://com.webos.service.apiadapter/audio/changeSoundOutput '{\"output\":\""+target+"\"}'");}).then(function(out){
+        if(/"returnValue":\s*true/.test(out)){toast('Switch sent to '+outputName(target)+'.','good');return;}
+        var detail=String(out).trim();try{var r=JSON.parse(detail);detail=r.errorText||r.errorCode||detail;}catch(_){}
+        throw new Error(detail||'the TV didn\'t confirm');
+      }).catch(function(e){return rootExec('rm -f '+sh(DATA+'/request-guard.env')).then(function(){throw e;},function(){throw e;});});
+    }).then(function(){return refresh();});
+  });}
 
-  function handleDirectionalNavigation(event) {
-    if (event.defaultPrevented) return;
-    var code = event.keyCode || event.which;
-    var direction = event.key === 'ArrowUp' || code === 38 ? 'up' :
-      event.key === 'ArrowRight' || code === 39 ? 'right' :
-      event.key === 'ArrowDown' || code === 40 ? 'down' :
-      event.key === 'ArrowLeft' || code === 37 ? 'left' : '';
-    if (!direction) return;
-    var current = document.activeElement;
-    var candidates = Array.prototype.slice.call(document.querySelectorAll('button, input, [tabindex]')).filter(function (node) {
-      if (node.disabled || node.getAttribute('tabindex') === '-1' && node.getAttribute('role') !== 'tab') return false;
-      for (var parent = node; parent; parent = parent.parentElement) if (parent.hidden) return false;
-      return node.getClientRects().length > 0;
-    });
-    if (!current || current === document.body || candidates.indexOf(current) < 0) return;
-    var rect = current.getBoundingClientRect();
-    var cx = rect.left + rect.width / 2;
-    var cy = rect.top + rect.height / 2;
-    var best = null;
-    var bestScore = Infinity;
-    candidates.forEach(function (candidate) {
-      if (candidate === current) return;
-      var box = candidate.getBoundingClientRect();
-      var x = box.left + box.width / 2;
-      var y = box.top + box.height / 2;
-      var primary = direction === 'left' ? cx - x : direction === 'right' ? x - cx : direction === 'up' ? cy - y : y - cy;
-      if (primary <= 0) return;
-      var cross = direction === 'left' || direction === 'right' ? Math.abs(y - cy) : Math.abs(x - cx);
-      var score = primary + cross * 1.5;
-      if (score < bestScore) { best = candidate; bestScore = score; }
-    });
-    if (!best) return;
-    event.preventDefault();
-    best.focus();
-    var view = best.closest ? best.closest('.views') : null;
-    if (view) {
-      var itemRect = best.getBoundingClientRect();
-      var viewRect = view.getBoundingClientRect();
-      if (itemRect.bottom > viewRect.bottom) view.scrollTop += itemRect.bottom - viewRect.bottom;
-      else if (itemRect.top < viewRect.top) view.scrollTop -= viewRect.top - itemRect.top;
-    }
-  }
-  document.addEventListener('DOMContentLoaded', init);
-}());
+  // ---- Start ---------------------------------------------------------------------------------
+  window.addEventListener('error',function(e){toast('Something went wrong: '+e.message,'error');});
+  renderMenu();render();focusMenu();
+  refresh();
+  setInterval(function(){if(!document.hidden&&!ui.busy&&!saving){refresh();}updateHeader();},5000);
+  document.addEventListener('visibilitychange',function(){if(document.hidden)flushNow();else refresh();});
+  window.addEventListener('pagehide',function(){flushNow();});
+  document.addEventListener('webOSRelaunch',function(){refresh();});
+})();

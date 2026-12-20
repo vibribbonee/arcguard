@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 — built for the remote, sets itself up
+
+- One row per setting: Up and Down pick, Left and Right change, Back returns to the menu. Changes save on their own; no Save button or dropdowns.
+- Set up is one OK: starts with the TV and keeps Sound Out on the soundbar output in use now.
+- The watcher restarts itself when an update replaces its script, and the app restarts a stopped or outdated watcher.
+- Fixed: after pressing a button the remote cursor was lost and the arrows stopped working.
+- Fixed: Down from the Settings tab could land on Pause and pause guarding by accident.
+- The version is only in appinfo.json.
+
 ## 1.0.10 — shorter texts
 
 - Hints and status messages are one short line each.

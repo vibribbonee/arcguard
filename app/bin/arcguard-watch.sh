@@ -10,6 +10,13 @@ LUNA_SEND=/usr/bin/luna-send
 [ -x "$LUNA_SEND" ] || LUNA_SEND="$(command -v luna-send 2>/dev/null)"
 [ -n "$LUNA_SEND" ] || { echo "luna-send not found" >> "$LOG"; exit 1; }
 mkdir -p "$DATA_DIR"
+SELF=$0
+APPDIR=$(dirname "$(dirname "$SELF")")
+VERSION=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([0-9.]*\)".*/\1/p' "$APPDIR/appinfo.json" 2>/dev/null | head -n 1)
+[ -n "$VERSION" ] || VERSION=unknown
+# An app update replaces this script while the old copy keeps running from memory.
+# Watch its checksum and restart in place (same pid) when a valid new copy appears.
+self_sum=$(cksum < "$SELF" 2>/dev/null)
 
 cfg() { sed -n "s/^$1=//p" "$CONFIG" 2>/dev/null | tail -n 1; }
 gcfg() { sed -n "s/^$1=//p" "$REQUEST_GUARD" 2>/dev/null | tail -n 1; }
@@ -48,13 +55,15 @@ log_event() {
 write_status() {
   # Values are constrained to known enums or fixed strings before writing JSON.
   tmp="$STATUS.tmp.$$"
-  printf '{"running":true,"enabled":%s,"current":"%s","target":"%s","lastAction":"%s","lastError":"%s","lastCheck":%s,"corrections":%s,"pausedUntil":%s}\n' \
-    "$s_enabled" "$s_current" "$s_target" "$s_action" "$s_error" "$s_check" "$s_corrections" "$s_pause" > "$tmp"
+  printf '{"running":true,"version":"%s","enabled":%s,"current":"%s","target":"%s","lastAction":"%s","lastError":"%s","lastCheck":%s,"corrections":%s,"pausedUntil":%s}\n' \
+    "$VERSION" "$s_enabled" "$s_current" "$s_target" "$s_action" "$s_error" "$s_check" "$s_corrections" "$s_pause" > "$tmp"
   mv "$tmp" "$STATUS"
 }
 
 boot_epoch=$(date +%s 2>/dev/null); [ -n "$boot_epoch" ] || boot_epoch=0
-s_action='Watcher started'
+# After a restart for an update the TV is long past its start-up, so skip the wait.
+[ "${ARCGUARD_RESTARTED:-0}" = 1 ] && boot_epoch=0
+s_action='Started'
 s_error=''
 s_current='unknown'
 s_target='external_arc'
@@ -71,6 +80,11 @@ retry_suppressed=0
 last_request_accepted=0
 
 while :; do
+  new_sum=$(cksum < "$SELF" 2>/dev/null)
+  if [ -n "$new_sum" ] && [ "$new_sum" != "$self_sum" ] && sh -n "$SELF" 2>/dev/null; then
+    log_event "script updated; restarting"
+    ARCGUARD_RESTARTED=1 exec /bin/sh "$SELF"
+  fi
   enabled=$(cfg enabled); case "$enabled" in 0|1) ;; *) enabled=1 ;; esac
   target=$(cfg target); valid_target "$target" || target=external_arc
   interval=$(cfg interval); case "$interval" in 2|3|5|10) ;; *) interval=3 ;; esac
@@ -95,24 +109,24 @@ while :; do
   fi
 
   if [ "$enabled" != 1 ]; then
-    s_action='Enforcement disabled'; s_error=''; mismatch_count=0
+    s_action='Off'; s_error=''; mismatch_count=0
     rm -f "$REQUEST_GUARD"
     last_attempt_current=''; last_attempt_target=''; attempts_for_state=0; retry_suppressed=0; last_request_accepted=0
   elif [ "$pause" -gt "$now" ] 2>/dev/null; then
-    s_action='Enforcement paused'; s_error=''; mismatch_count=0
+    s_action='Paused'; s_error=''; mismatch_count=0
     last_attempt_current=''; last_attempt_target=''; attempts_for_state=0; retry_suppressed=0; last_request_accepted=0
   elif [ "$s_current" = unknown ]; then
-    s_action='Unable to read output'; s_error='The TV audio service did not return a recognised soundOutput value.'; mismatch_count=0
+    s_action='Sound Out unknown'; s_error='The TV did not report its Sound Out.'; mismatch_count=0
   elif [ "$s_current" = "$target" ]; then
-    s_action='Output matches target'; s_error=''; mismatch_count=0
+    s_action='Sound Out is right'; s_error=''; mismatch_count=0
     # Output is confirmed at target. A later real change away from it may be corrected.
     last_attempt_current=''; last_attempt_target=''; attempts_for_state=0; retry_suppressed=0; last_request_accepted=0
   elif [ -f "$REQUEST_GUARD" ] && [ "$(gcfg current)" = "$s_current" ] && [ "$(gcfg target)" = "$target" ]; then
-    s_action='Manual request already sent; waiting for output read-back'
-    s_error='A manual output request is already in flight for this unchanged output. Duplicate requests are suppressed to avoid repeated ARC renegotiation.'
+    s_action='Switch sent; waiting for the TV'
+    s_error=''
     mismatch_count=0
   elif [ $((now - boot_epoch)) -lt "$delay" ] 2>/dev/null; then
-    s_action='Waiting for startup settle'; s_error=''; mismatch_count=0
+    s_action='Waiting after TV start'; s_error=''; mismatch_count=0
   else
     # Gate requests by the unchanged (reported output, target) pair. If webOS
     # accepts a request but read-back never changes, repeating it can repeatedly
@@ -127,11 +141,11 @@ while :; do
     fi
     if [ "$retry_suppressed" = 1 ]; then
       if [ "$last_request_accepted" = 1 ]; then
-        s_action='Request accepted; waiting for output read-back'
-        s_error='The TV accepted a change request but still reports the same output. Further automatic requests are suppressed to avoid repeated audio/ARC renegotiation.'
+        s_action='Switch sent; waiting for the TV'
+        s_error='The TV accepted the switch but still reports the old output. Not retrying, so the soundbar is not dropped again.'
       else
-        s_action='Automatic retries stopped'
-        s_error='The TV did not confirm the output change after two attempts. Further automatic requests are suppressed to avoid repeated audio/ARC renegotiation.'
+        s_action='Stopped retrying'
+        s_error='The TV did not switch after two tries. Not retrying, so the soundbar is not dropped again.'
       fi
       mismatch_count=0
     else
@@ -144,21 +158,21 @@ while :; do
         attempts_for_state=$((attempts_for_state + 1))
         case "$response" in
           *'"returnValue":true'*|*'"returnValue": true'*)
-            s_action='Requested target output; waiting for read-back'
+            s_action='Switched back'
             s_error=''; s_corrections=$((s_corrections + 1)); mismatch_count=0
             last_request_accepted=1
             retry_suppressed=1
             log_event "requested $target from reported output $s_current; suppressing duplicate requests until state changes"
             ;;
           *)
-            s_action='Correction request failed'
-            s_error='The audio service rejected or did not confirm the request.'
+            s_action='Switch failed'
+            s_error='The TV refused the switch.'
             log_event "failed requesting $target from $s_current: $response"
             if [ "$attempts_for_state" -ge 2 ]; then retry_suppressed=1; fi
             ;;
         esac
       else
-        s_action='Output differs from target'; s_error='';
+        s_action='Sound Out changed; switching back soon'; s_error='';
       fi
     fi
   fi

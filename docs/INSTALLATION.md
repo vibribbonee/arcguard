@@ -15,14 +15,14 @@ Requirements: Node.js 20+, npm or pnpm, Python 3, and internet access to the npm
 ./scripts/build.sh
 ```
 
-The package will be written to `dist/ARCGuard_1.0.9.ipk`.
+The package will be written to `dist/ARCGuard_<version>.ipk`.
 
 ## Install with SSH (macOS / Linux)
 
-Find the TV's IP address in its network settings. Replace `root@192.168.1.123` below with your own SSH destination; do not use the example address literally.
+Find the TV's IP address in its network settings. Replace `root@192.0.2.10` below with your own SSH destination; do not use the example address literally.
 
 ```sh
-./scripts/install-over-ssh.sh dist/ARCGuard_1.0.9.ipk root@192.168.1.123
+./scripts/install-over-ssh.sh dist/ARCGuard_<version>.ipk root@192.0.2.10
 ```
 
 The script copies the IPK to `/tmp/ARCGuard-install.ipk` and asks webOS's `com.webos.appInstallService` to install it. Watch the final installer status. If it reports `ipk verified failed`, stop and collect the package-installer logs instead of repeatedly retrying the same build.
@@ -30,33 +30,29 @@ The script copies the IPK to `/tmp/ARCGuard-install.ipk` and asks webOS's `com.w
 Alternatively, copy the IPK yourself:
 
 ```sh
-scp dist/ARCGuard_1.0.9.ipk root@192.168.1.123:/tmp/
-ssh root@192.168.1.123
+scp dist/ARCGuard_<version>.ipk root@192.0.2.10:/tmp/
+ssh root@192.0.2.10
 ```
 
 Then run on the TV:
 
 ```sh
-luna-send-pub -i 'luna://com.webos.appInstallService/dev/install' '{"id":"com.ares.defaultName","ipkUrl":"/tmp/ARCGuard_1.0.9.ipk","subscribe":true}'
+luna-send-pub -i 'luna://com.webos.appInstallService/dev/install' '{"id":"com.ares.defaultName","ipkUrl":"/tmp/ARCGuard_<version>.ipk","subscribe":true}'
 ```
 
 Wait until the final status says installation succeeded. The first JSON response only indicates that the request was accepted; it is not proof that installation completed.
 
-## First launch — safe configuration
+## First launch
 
 1. Open **ARC Guard** from the TV launcher.
-2. Open **Settings** and leave **Enforce preferred output** turned off.
-3. Set **Preferred output** to **HDMI ARC / eARC** and save settings.
-4. In the TV's own Sound Out menu, choose ARC manually if it is not already selected.
-5. Check that the soundbar plays normally.
-6. In ARC Guard's **Status** screen, refresh and compare **Current output** with **Preferred output**.
-7. Do not request a switch if the app already reports `HDMI ARC / eARC` as active. The app is intended to skip a redundant request, but firmware reporting still needs confirmation on the exact model.
-8. Only after the manual apply path has been confirmed on the target firmware, open **Service & Help** and select **Install / repair boot service**.
-9. Keep enforcement disabled for initial boot testing. Enable it only after observing safe behaviour.
+2. Press OK on **Set up**. ARC Guard starts with the TV from then on and keeps Sound Out on the soundbar output in use now (HDMI ARC / eARC if the TV is on its own speakers).
+3. To test a different output, pick it under **Keep on** and press **Switch now**. Nothing is sent when Sound Out already matches.
 
-After the boot service has been installed, opening ARC Guard checks whether its watcher is still running and starts it again if needed. If the Homebrew root service is temporarily unavailable, ARC Guard retries the check while the app remains open. The app also supports the standard directional and OK remote keys; focus begins on the Status tab.
+Changes save on their own. Use the remote's arrows: Up and Down pick a setting, Left and Right change it, Back returns to the menu.
 
-If sound disappears, the TV reports an unknown output, or the soundbar repeatedly disconnects/reconnects, use the TV's normal Sound Out menu to restore ARC and turn off enforcement in ARC Guard. If the app is unavailable, the SSH recovery steps below can disable the watcher.
+ARC Guard sends at most two switches for the same change and then stops retrying, so a soundbar that is off doesn't keep dropping. When the app opens it restarts a stopped watcher, and a watcher left running from an older version restarts itself with the new one.
+
+If sound disappears or the soundbar keeps reconnecting, choose ARC in the TV's own Sound Out menu and turn off **Guard Sound Out**. If the app is unavailable, the SSH steps below turn it off.
 
 ## Emergency: stop enforcement over SSH
 
@@ -93,7 +89,7 @@ fi
 
 ## Remove automatic startup
 
-In the app, choose **Service & Help → Remove boot service**. If the app cannot launch, the boot hook can be removed directly:
+In the app, choose **TV service → Start with the TV** and press OK twice. If the app cannot launch, the boot hook can be removed directly:
 
 ```sh
 rm -f /var/lib/webosbrew/init.d/50-orgwebosbrew-arcguard
