@@ -2,24 +2,26 @@
 
 # ARC Guard
 
-Keep your soundbar selected on a rooted LG webOS TV. ARC Guard restores HDMI ARC or eARC when the TV switches to another output.
+Keeps a rooted LG webOS TV's sound on your soundbar. When the TV switches Sound Out on its own, ARC Guard switches it back.
+
+![ARC Guard on the TV: guarding is on, Sound Out stays on HDMI ARC / eARC](docs/sound-out.jpg)
 
 ## Features
 
-- **Restore HDMI ARC/eARC.** Switch back to your soundbar automatically when the TV selects another output.
-- **Test or pause.** Switch once to try an output, or pause for 30 minutes to use the TV speakers.
-- **Sets itself up.** One OK starts it with the TV. It restarts its watcher if it stops, and after an update.
-
-![ARC Guard’s Sound Out settings and the current output](docs/output-settings.jpg)
+- **Switches back** to HDMI ARC/eARC (or the output you choose) when the TV changes it.
+- **Pause** for 30 minutes to use the TV speakers.
+- **Sets itself up**: starts with the TV and restarts its watcher if it stops.
 
 ## Install
 
-1. Open **Homebrew Channel → Settings → Add repository** and enter the [Homebrew catalog URL](https://raw.githubusercontent.com/vibribbonee/webos-homebrew-catalog/main/repo.json), or download the [IPK from Releases](https://github.com/vibribbonee/arcguard/releases/latest).
-2. Open ARC Guard and press OK on **Set up**. It keeps Sound Out on the soundbar output in use now. Changes save on their own.
+1. In **Homebrew Channel → Settings → Add repository**, add the [catalog](https://raw.githubusercontent.com/vibribbonee/webos-homebrew-catalog/main/repo.json) and install **ARC Guard**. Or get the IPK from [Releases](https://github.com/vibribbonee/arcguard/releases/latest).
+2. Open ARC Guard and press OK on **Set up**. It keeps the output you use now.
 
-Version 1.0.9 was tested on LG UP78 (43UP78006LB), webOS 6.3.2-425. Sound Out options vary by model and firmware.
+Up and Down pick a setting, Left and Right change it. Changes save on their own.
 
-[Manual installation and troubleshooting](docs/INSTALLATION.md) · [Sources and credits](docs/SOURCES_AND_CREDITS.md)
+Tested on LG UP78 (43UP78006LB), webOS 6.3.2-425. Sound Out options differ by model.
+
+[Manual install and troubleshooting](docs/INSTALLATION.md) · [Sources and credits](docs/SOURCES_AND_CREDITS.md)
 
 ## Contributing
 
