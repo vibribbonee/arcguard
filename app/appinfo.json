@@ -1,6 +1,6 @@
 {
   "id": "org.webosbrew.arcguard",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "vendor": "Arc Guard Homebrew",
   "type": "web",
   "main": "index.html",

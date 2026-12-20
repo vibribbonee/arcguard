@@ -188,7 +188,7 @@
         ? 'The watcher is running and waiting for its first status update.'
         : runtime.hookInstalled
           ? 'The watcher has not started. Check Diagnostics and Homebrew root access.'
-          : 'The background watcher is not running. Install the boot service, then reopen ARC Guard to start it.';
+          : 'The watcher is not running. Install the boot service, then reopen ARC Guard.';
       $('corrections').textContent = '—'; return;
     }
     $('serviceBadge').className = 'badge ' + (!runtime.watcherRunning ? 'muted' : (s.enabled ? 'on' : 'off'));
@@ -268,13 +268,13 @@
     return rootExec("luna-send -n 1 -f luna://com.webos.service.apiadapter/audio/getSoundOutput '{}' ").then(function (out) {
       var text = String(out || '').trim();
       var response;
-      try { response = JSON.parse(text); } catch (_) { throw new Error("Could not read the TV's current audio output. No change was sent to avoid disturbing the soundbar."); }
+      try { response = JSON.parse(text); } catch (_) { throw new Error("Could not read the current output, so nothing was changed."); }
       if (!response || response.returnValue === false) {
-        throw new Error('The TV did not confirm the current audio output. No change was sent to avoid disturbing the soundbar.');
+        throw new Error('The TV did not confirm the current output, so nothing was changed.');
       }
       var current = response.output || response.soundOutput;
       if (!current || current === 'unknown' || current === 'null') {
-        throw new Error('The current audio output was not reported. No change was sent to avoid disturbing the soundbar.');
+        throw new Error('The current output was not reported, so nothing was changed.');
       }
       return current;
     });
@@ -297,7 +297,7 @@
         }).then(function (out) {
           var text = String(out || '').trim();
           if (text.indexOf('"returnValue":true') >= 0 || text.indexOf('"returnValue": true') >= 0) {
-            toast('Change requested once. Duplicate automatic requests are suppressed until the reported output changes.');
+            toast('Change requested. It will not repeat until the output changes.');
             return { requested: true };
           }
           var detail = text || 'No response from the TV audio service.';

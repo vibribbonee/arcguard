@@ -45,12 +45,12 @@
         </section>
         <section class="tip-strip">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p><strong>Tip:</strong> If you want to use TV speakers temporarily, open Settings and pause enforcement or switch it off.</p>
+          <p><strong>Tip:</strong> To use the TV speakers for a while, pause it in Settings.</p>
         </section>
       </section>
 
       <section id="pageSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
-        <div class="page-heading"><h2>Settings</h2><p>Choose the output ARC Guard should keep selected. In a menu, use Up/Down to choose; Left/Right or Back returns to the page.</p></div>
+        <div class="page-heading"><h2>Settings</h2><p>The output to keep selected.</p></div>
         <section class="panel settings-panel">
           <div class="settings-grid">
             <div class="setting row-setting setting-card">
@@ -72,7 +72,7 @@
                   <button class="picker-option" type="button" role="option" data-value="headphone" aria-selected="false" tabindex="-1">Headphones</button>
                 </div>
               </div>
-              <p class="help">Only common TV Sound Out modes are listed. ARC/eARC is <code>external_arc</code>. Test a new selection before enabling enforcement.</p>
+              <p class="help">Test a new choice before turning on enforcement.</p>
             </div>
             <div class="setting setting-card">
               <label for="interval"><strong>Check frequency</strong></label>
@@ -117,7 +117,7 @@
         <div class="page-heading"><h2>Service &amp; Help</h2><p>Control automatic startup and troubleshoot the watcher.</p></div>
         <section class="panel service-panel">
           <div class="section-title">Boot service</div>
-          <p class="paragraph">Install the Homebrew Channel startup hook once to start ARC Guard in the background whenever the TV boots. The app does not need to stay open.</p>
+          <p class="paragraph">Install once so ARC Guard starts with the TV. The app can stay closed.</p>
           <div class="actions">
             <button id="installBtn" class="primary" type="button">Install / repair boot service</button>
             <button id="removeBtn" class="danger" type="button">Remove boot service</button>
@@ -127,12 +127,12 @@
         <section class="panel diagnostics-panel">
           <div class="section-title">Diagnostics</div>
           <div class="diag-row"><span class="label">Latest reported issue</span><p id="errorLine" class="error-line">No errors reported.</p></div>
-          <p class="help">If “Apply preferred output now” fails, verify ARC in the TV's normal Sound Out menu. Firmware versions can expose different audio controls.</p>
+          <p class="help">If Apply fails, check ARC in the TV's own Sound Out menu.</p>
         </section>
       </section>
     </div>
 
-    <footer>ARC Guard 1.0.9 <span aria-hidden="true">·</span> Rooted webOS TV helper</footer>
+    <footer>ARC Guard 1.0.10 <span aria-hidden="true">·</span> Rooted webOS TV helper</footer>
     <div id="toast" role="status" aria-live="polite"></div>
   </main>
 </body>

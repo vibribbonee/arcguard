@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.10 — shorter texts
+
+- Hints and status messages are one short line each.
+
 ## 1.0.9 — startup recovery and remote navigation
 
 - Check the installed Homebrew Channel hook when the app opens and restart the watcher if its recorded process is no longer running; retry if the root service is temporarily unavailable.
