@@ -95,9 +95,10 @@
   // ---- Rendering -----------------------------------------------------------------------------
   var currentRows=[],menu=$('menu'),pane=$('pane');
   function section(){return SECTIONS.filter(function(s){return s.id===ui.section;})[0]||SECTIONS[0];}
+  var ICONS={"sound": "<path d=\"M11 5 6 9H3v6h3l5 4z\"/><path d=\"M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13\"/>", "timing": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2M9 2h6\"/>", "service": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M8 20h8M12 16v4\"/>"};
   function renderMenu(){
     menu.textContent='';
-    SECTIONS.forEach(function(s){var b=document.createElement('button');b.textContent=s.title;b.setAttribute('data-section',s.id);b.className=s.id===ui.section?'current':'';
+    SECTIONS.forEach(function(s){var b=document.createElement('button');b.innerHTML='<svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true">'+(ICONS[s.id]||'')+'</svg>';b.appendChild(document.createTextNode(s.title));b.setAttribute('data-section',s.id);b.className=s.id===ui.section?'current':'';
       b.addEventListener('click',function(){select(s.id);b.focus();});b.addEventListener('mousemove',function(){if(document.activeElement!==b)b.focus();});
       b.addEventListener('focus',function(){if(ui.section!==s.id)select(s.id);setHelp('');});menu.appendChild(b);});
   }
