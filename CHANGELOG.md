@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.3 — tidier
+
+- Removes styles left over from the old screen. Nothing looks different.
+
+## 1.1.2 — section icons
+
+- Each section has its own icon; the Now card fits its content.
+
 ## 1.1.1 — new icon
 
 - New icon: the TV's cable to the speaker, locked.
