@@ -46,12 +46,12 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--b
 .side{position:absolute;left:1380px;right:80px;top:150px;max-height:calc(100% - 300px);overflow:hidden;padding:30px 34px;border-radius:20px;background:var(--panel)}
 .side-label{font-size:24px;color:var(--muted)}
 .side .big{margin:8px 0 22px;font-size:44px;font-weight:400;line-height:1.1}
-.side .fact{font-size:26px;color:var(--muted);line-height:1.5;min-height:39px}
-.side .fact b{color:var(--text);font-weight:500}
+.side .fact{font-size:26px;color:var(--muted);line-height:1.5}
+.side .fact:empty{display:none}
+.side .state{color:var(--text);font-weight:500}
 .side .problem{margin-top:18px;color:var(--warn);font-size:24px;line-height:1.4}
 
-.help{position:absolute;left:532px;width:790px;bottom:56px;min-height:36px;margin:0;font-size:25px;color:var(--muted);line-height:1.35}
-.help pre{margin:8px 0 0;font:20px/1.3 monospace;white-space:pre-wrap;max-height:120px;overflow:hidden}
+.help{margin:22px 32px 0;font-size:25px;color:var(--muted);line-height:1.35}
 
 .toast{position:absolute;left:500px;width:820px;bottom:110px;padding:22px 34px;border-radius:16px;
   background:#2b2d32;color:var(--text);font-size:28px;box-shadow:0 12px 40px rgba(0,0,0,.45)}

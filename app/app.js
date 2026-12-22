@@ -74,8 +74,8 @@
   function soundRows(){
     var rows=[toggle('enabled','Guard Sound Out',{hint:'Switches back when the TV changes Sound Out on its own.'}),
       choice('target','Keep on',OUTPUTS,{hint:'Use Switch now to test a new choice.'}),
-      action('pause','Pause',paused()?'Until '+clock(Number(cfg.pause_until))+' · Resume':'30 min',togglePause,{hint:'For using the TV speakers for a while.'}),
-      action('apply','Switch now','Switch',applyNow,{hint:'Sends one switch to the TV, only if Sound Out is different.'})];
+      action('pause',paused()?'Paused until '+clock(Number(cfg.pause_until)):'Pause for 30 min',paused()?'Resume':'',togglePause,{hint:'For using the TV speakers for a while.'}),
+      action('apply','Switch now','',applyNow,{hint:'Sends one switch to the TV, only if Sound Out is different.'})];
     var setup=setupRow();
     return setup?[setup].concat(disableAll(rows,!svc.installed)):rows;
   }
@@ -85,15 +85,15 @@
   }
   function serviceRows(){
     var state=!svc.reachable?'Not reachable':!svc.installed?'Not set up':svc.running?'Running':'Stopped';
-    var rows=[action('service','Watcher',state,setUp,{warn:!svc.reachable||!svc.installed||!svc.running,hint:'OK sets it up again. Your settings are kept.'})];
+    var rows=[svc.reachable?action('service','Watcher',state,setUp,{warn:!svc.installed||!svc.running,hint:'OK sets it up again. Your settings are kept.'})
+      :action('service','Watcher','Try again',function(){refresh(true);},{warn:true,hint:'TV not reachable. Needs Homebrew Channel with root.'})];
     if(svc.installed)rows.push(action('remove','Start with the TV',ui.confirm==='remove'?'Press OK again to stop':'On',removeService,{hint:'OK stops ARC Guard starting with the TV.'}));
-    rows.push(action('refresh','Status',svc.reachable?'Refresh':'Try again',function(){refresh(true);}));
-    rows.push(info('version','Version','App '+(svc.appVersion||'?')+(svc.running&&svc.watcherVersion&&svc.watcherVersion!==svc.appVersion?' · watcher '+svc.watcherVersion:'')));
+    if(svc.appVersion)rows.push(info('version','Version','App '+svc.appVersion+(svc.running&&svc.watcherVersion&&svc.watcherVersion!==svc.appVersion?' · watcher '+svc.watcherVersion:'')));
     return rows;
   }
 
   // ---- Rendering -----------------------------------------------------------------------------
-  var currentRows=[],menu=$('menu'),pane=$('pane');
+  var currentRows=[],menu=$('menu'),pane=$('pane'),help=$('help');
   function section(){return SECTIONS.filter(function(s){return s.id===ui.section;})[0]||SECTIONS[0];}
   var ICONS={"sound": "<path d=\"M11 5 6 9H3v6h3l5 4z\"/><path d=\"M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13\"/>", "timing": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2M9 2h6\"/>", "service": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M8 20h8M12 16v4\"/>"};
   function renderMenu(){
@@ -140,6 +140,7 @@
       }
       frag.appendChild(el);
     });
+    frag.appendChild(help);  // the hint sits right under the rows
     pane.textContent='';pane.appendChild(frag);
     // Re-rendering replaces the rows, so put the cursor back where it was. The remote must never lose it.
     if(focusId&&!menu.contains(document.activeElement)){
@@ -151,7 +152,7 @@
   }
   function rowElements(){return Array.prototype.slice.call(pane.querySelectorAll('.row[tabindex]'));}
   function rowFor(el){var id=el&&el.getAttribute&&el.getAttribute('data-row');return currentRows.filter(function(r){return r.id===id;})[0];}
-  function setHelp(text){$('help').textContent=text||'';}
+  function setHelp(text){help.textContent=text||'';}
   function showHelp(row){setHelp(typeof row.hint==='function'?row.hint():row.hint);}
 
   // ---- Changing values -----------------------------------------------------------------------
@@ -258,13 +259,11 @@
   }
   function updateSide(){
     var st=svc.status&&svc.running?svc.status:null;
-    $('nowOutput').textContent=st?outputName(st.current):'—';
-    $('nowState').innerHTML='';
-    if(svc.installed&&svc.running){
-      var b=document.createElement('b');
-      b.textContent=cfg.enabled!=='1'?'Guard off':paused()?'Paused until '+clock(Number(cfg.pause_until)):'Keeping it on '+outputName(cfg.target);
-      $('nowState').appendChild(b);
-    }
+    $('side').hidden=!st;
+    if(!st)return;
+    $('nowOutput').textContent=outputName(st.current);
+    $('nowState').textContent=cfg.enabled!=='1'?'Guard off':paused()?'Paused until '+clock(Number(cfg.pause_until))
+      :st.current!==cfg.target?'Switching back to '+outputName(cfg.target):'';
     $('nowAction').textContent=st&&st.lastAction?st.lastAction:'';
     var n=st?Number(st.corrections)||0:0;
     $('nowCount').textContent=st?(n===0?'No switches needed':n===1?'Switched back once':'Switched back '+n+' times')+' since the TV started':'';
@@ -305,8 +304,8 @@
     return rootExec('rm -f '+sh(HOOK)+'; '+stopWatcher()+'; rm -f '+sh(DATA+'/status.json')).then(function(){return refresh();}).then(function(){toast('ARC Guard no longer starts with the TV. Set it up again to undo.','good');});
   });}
   function togglePause(){
-    if(paused()){set('pause_until','0');toast('Guarding again.','good');}
-    else if(set('pause_until',String(nowSeconds()+1800)))toast('Paused until '+clock(Number(cfg.pause_until))+'.','good');
+    // The row itself turns into "Paused until …" / Resume, so no toast.
+    set('pause_until',paused()?'0':String(nowSeconds()+1800));
     updateHeader();
   }
   function applyNow(){return busy('Switch failed',function(){

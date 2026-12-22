@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.4 — tighter screen
+
+- Hints sit right under the rows instead of at the bottom of the screen.
+- Pause reads "Pause for 30 min", then "Paused until …" with Resume; Switch now no longer repeats itself.
+- The Now card shows only once the watcher reports, and says what's different instead of repeating the output.
+- No separate Status row: it refreshes on its own; the Watcher row says Try again when the TV can't be reached.
+
 ## 1.1.3 — tidier
 
 - Removes styles left over from the old screen. Nothing looks different.
